@@ -1,0 +1,69 @@
+node_modules
+./risk-analyzer-18260-0df09cff721e.json
+
+# AI-generated documentation files
+*.ai.md
+*-ai.md
+ai-*.md
+/ai-docs/
+/docs/ai/
+
+# Environment variables
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Build outputs
+dist/
+build/
+.next/
+out/
+
+# Firebase
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+tmp/
+temp/
+.tmp/
+
+# Service account keys and secrets
+*-service-account.json
+*.key
+*.pem
+
+# Coverage reports
+coverage/
+.nyc_output/
+
+# Package manager
+pnpm-lock.yaml.backup
+yarn-error.log
+risk-analyzer-18260-0df09cff721e.json
+README_AI_ANALYSIS.md
+pnpm-lock.yaml
+ANALYSIS_SYSTEM_UPDATE.md
+.turbo/cookies/2.cookie
+.turbo/cookies/3.cookie
+.turbo/daemon/155f7587ec7a2bde-turbo.log.2025-09-02
+.turbo/daemon/155f7587ec7a2bde-turbo.log.2025-09-04
+.github/copilot-instructions.md

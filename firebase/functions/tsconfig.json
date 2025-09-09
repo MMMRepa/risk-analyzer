@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib",
+    "module": "NodeNext",
+    "lib": ["es2020"],
+    "types": ["node"],
+    "noEmit": true,
+    
+    "baseUrl": "."
+  },
+  "include": ["src/**/*.ts"]
+}

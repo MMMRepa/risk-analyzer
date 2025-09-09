@@ -1,0 +1,47 @@
+{
+  "name": "functions",
+  "scripts": {
+    "lint": "echo 'ESLint disabled'",
+    "build": "tsc -p tsconfig.build.json",
+    "build:watch": "tsc --watch",
+    "serve": "pnpm run build && firebase emulators:start --only functions",
+    "shell": "pnpm run build && firebase functions:shell",
+    "start": "functions-framework --target=api",
+    "deploy": "firebase deploy --only functions",
+    "logs": "firebase functions:log"
+  },
+  "engines": {
+    "node": "22"
+  },
+  "main": "lib/index.js",
+  "dependencies": {
+    "@genkit-ai/googleai": "^1.18.0",
+    "@google-cloud/functions-framework": "^4.0.0",
+    "@google/generative-ai": "^0.3.1",
+    "@radix-ui/react-dropdown-menu": "^2.1.16",
+    "cors": "^2.8.5",
+    "date-fns": "^4.1.0",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.0.1",
+    "firebase-admin": "^12.6.0",
+    "firebase-functions": "^6.0.1",
+    "genkit": "^1.18.0",
+    "googleapis": "^159.0.0",
+    "helmet": "^8.1.0",
+    "mammoth": "^1.6.0",
+    "node-qpdf2": "^6.0.0",
+    "openai": "^4.104.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^4.0.0",
+    "zod": "^4.1.5"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.3",
+    "@types/node": "20.19.11",
+    "dotenv": "^17.2.2",
+    "firebase-functions-test": "^3.1.0",
+    "typescript": "^5.7.3"
+  },
+  "private": true
+}

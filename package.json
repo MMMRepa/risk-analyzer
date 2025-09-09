@@ -1,0 +1,26 @@
+{
+  "name": "risk-analyzer",
+  "private": true,
+  "packageManager": "pnpm@10.15.1",
+  "workspaces": ["apps/*", "packages/*", "firebase/functions"],
+  "scripts": {
+    "dev:web": "pnpm --filter web dev",
+    "dev:functions": "pnpm --filter functions serve",
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "deploy:functions": "cd firebase && firebase deploy --only functions",
+    "deploy:rules": "cd firebase && firebase deploy --only firestore:rules,storage"
+  },
+  "pnpm": {
+    "overrides": {
+      "@types/node": "^20.19.11"
+    }
+  },
+ "devDependencies": {
+  "@risk-analyzer/types": "workspace:*",
+    "@types/node": "20.19.11",
+    "turbo": "^2.0.0",
+    "typescript": "^5.7.3"
+  }
+}
