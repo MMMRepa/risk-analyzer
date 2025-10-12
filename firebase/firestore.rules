@@ -1,0 +1,267 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+      // Функция для получения данных пользователя
+      // Безопасная функция получения данных текущего пользователя (или null)
+      // Используем exists(...) чтобы не допустить обращения к .data когда документа нет
+      function currentUserData() {
+        return request.auth != null &&
+               exists(/databases/$(database)/documents/users/$(request.auth.uid))
+               ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+               : null;
+      }
+
+      // Функция для проверки принадлежности к компании
+      function isCompanyMember(companyId) {
+        return request.auth != null &&
+               currentUserData() != null &&
+               currentUserData().companyId == companyId;
+      }
+
+      // Функция для проверки роли пользователя
+      function hasRole(role) {
+        return request.auth != null &&
+               currentUserData() != null &&
+               currentUserData().role == role;
+      }
+
+      // Функция для проверки множественных ролей
+      function hasAnyRole(roles) {
+        return request.auth != null &&
+               currentUserData() != null &&
+               currentUserData().role in roles;
+      }
+
+    // Правила для коллекции пользователей
+    match /users/{userId} {
+      // GET: пользователь может читать только свои данные
+      allow get: if request.auth != null && request.auth.uid == userId;
+
+      // GET: только администраторы могут читать других пользователей своей компании
+      allow get: if request.auth != null &&
+                     hasRole('admin') &&
+                     resource != null &&
+                     isCompanyMember(resource.data.companyId);
+
+  // LIST: админы могут получать список пользователей (ограничение по компании на клиенте/запросе)
+  // Упрощено для эмулятора: проверяем только аутентификацию, избегая вызовов currentUserData() в list
+  allow list: if request.auth != null;
+      
+      // Создание пользователя разрешено всем аутентифицированным
+    // Создавание пользователя разрешено только аутентифицированному клиенту
+    // который создаёт запись с uid равным своему uid
+    allow create: if request.auth != null &&
+             request.auth.uid == userId &&
+             request.resource.data.uid == userId;
+      
+      // Обновление только собственных данных (кроме роли и companyId)
+    // Обновление только собственных данных (кроме role и companyId)
+    allow update: if request.auth != null &&
+             request.auth.uid == userId &&
+             !("role" in request.resource.data) &&
+             !("companyId" in request.resource.data);
+      
+      // Администраторы могут обновлять роли пользователей своей компании
+    // Администраторы могут обновлять роли пользователей своей компании
+    allow update: if request.auth != null &&
+             hasRole('admin') &&
+             resource.data.companyId == currentUserData().companyId &&
+             userId != request.auth.uid; // Нельзя изменять свою роль
+      
+      // Только администраторы могут удалять пользователей своей компании
+    // Только администраторы могут удалять пользователей своей компании
+    allow delete: if request.auth != null &&
+             hasRole('admin') &&
+             resource.data.companyId == currentUserData().companyId &&
+             userId != request.auth.uid; // Нельзя удалять себя
+    }
+
+    // Правила для коллекции компаний
+    match /companies/{companyId} {
+      // GET: члены компании могут читать документ своей компании
+      allow get: if resource != null && isCompanyMember(resource.data.companyId);
+
+      // LIST: разрешаем аутентифицированным пользователям с заполненным user doc
+      // (клиент должен фильтровать/запрашивать по companyId, либо использовать серверный callable)
+      allow list: if request.auth != null && currentUserData() != null;
+      
+      // Только аутентифицированные пользователи могут создавать компании
+      allow create: if request.auth != null &&
+        request.resource.data.ownerId == request.auth.uid;
+      
+      // Только владелец или администраторы могут изменять данные компании
+      allow update: if request.auth != null &&
+        resource != null &&
+        (resource.data.ownerId == request.auth.uid ||
+     (currentUserData() != null && currentUserData().companyId == companyId && hasRole('admin')));
+      
+      // Только владелец может удалять компанию
+      allow delete: if request.auth != null && resource != null &&
+        resource.data.ownerId == request.auth.uid;
+    }
+
+    // Правила для матрицы рисков
+    match /riskMatrixRules/{ruleId} {
+      // GET: читать могут все члены компании (по отдельному документу)
+      allow get: if resource != null && isCompanyMember(resource.data.companyId);
+
+  // LIST: разрешаем только аутентифицированным пользователям (клиент должен запрашивать по companyId)
+  allow list: if request.auth != null;
+      
+      // Создавать и изменять могут админы и менеджеры
+    // Создавать и изменять могут админы и менеджеры компании
+    allow create: if request.auth != null &&
+            request.resource.data.companyId == currentUserData().companyId &&
+            hasAnyRole(['admin', 'manager']);
+
+    allow update: if request.auth != null &&
+            resource.data.companyId == currentUserData().companyId &&
+            hasAnyRole(['admin', 'manager']);
+      
+      // Удалять могут только админы
+      allow delete: if request.auth != null &&
+                       isCompanyMember(resource.data.companyId) &&
+                       hasRole('admin');
+    }
+
+    // Правила для анализов отчетов
+    match /reportSummaries/{reportId} {
+      // GET: читать могут все члены компании
+      allow get: if resource != null && isCompanyMember(resource.data.companyId);
+
+  // LIST: общая проверка аутентификации (клиент должен ограничивать запрос по companyId)
+  allow list: if request.auth != null;
+
+    // Создавать могут только члены своей компании
+    allow create: if request.auth != null &&
+            request.resource.data.companyId == currentUserData().companyId;
+      
+      // Обновлять могут админы, менеджеры и аналитики
+    // Обновлять могут админы, менеджеры и аналитики компании
+    allow update: if request.auth != null &&
+            resource.data.companyId == currentUserData().companyId &&
+            hasAnyRole(['admin', 'manager', 'analyst']);
+      
+      // Удалять могут админы и менеджеры
+      allow delete: if request.auth != null &&
+                       isCompanyMember(resource.data.companyId) &&
+                       hasAnyRole(['admin', 'manager']);
+    }
+
+    // Правила для загруженных файлов
+    match /uploadedFiles/{fileId} {
+      // GET: читать могут все члены компании
+      allow get: if resource != null && isCompanyMember(resource.data.companyId);
+
+  // LIST: временно разрешаем аутентифицированным пользователям (dev)
+  // Если хотите строгую проверку — создавайте users/{uid} для каждого auth пользователя
+  allow list: if request.auth != null;
+      
+    // Создавать могут все члены компании
+    // Создавать могут только члены компании и автор должен совпадать с uploadedBy
+    // Проверяем наличие uploadedBy, чтобы избежать ошибок при валидации
+    allow create: if request.auth != null &&
+        request.resource.data.companyId == currentUserData().companyId &&
+        ("uploadedBy" in request.resource.data) &&
+        request.resource.data.uploadedBy is string &&
+        request.resource.data.uploadedBy == request.auth.uid;
+      
+      // Обновлять могут админы, менеджеры, аналитики и автор файла
+    // Обновлять могут админы, менеджеры, аналитики и автор файла
+    allow update: if request.auth != null &&
+            resource.data.companyId == currentUserData().companyId &&
+            (hasAnyRole(['admin', 'manager', 'analyst']) ||
+             resource.data.uploadedBy == request.auth.uid);
+      
+      // Удалять могут админы, менеджеры и автор файла
+      allow delete: if request.auth != null &&
+                       isCompanyMember(resource.data.companyId) &&
+                       (hasAnyRole(['admin', 'manager']) || 
+                        resource.data.uploadedBy == request.auth.uid);
+    }
+
+    // Правила для приглашений
+    match /invitations/{invitationId} {
+      // GET: читать могут админы и менеджеры компании
+      allow get: if request.auth != null &&
+                     resource != null &&
+                     isCompanyMember(resource.data.companyId) &&
+                     hasAnyRole(['admin', 'manager']);
+
+  // LIST: только аутентифицированные пользователи (упрощено для эмулятора)
+  allow list: if request.auth != null;
+      
+      // Создавать могут админы и менеджеры
+    // Создавать могут админы и менеджеры (invitedBy должен быть текущим пользователем)
+    allow create: if request.auth != null &&
+            request.resource.data.companyId == currentUserData().companyId &&
+            hasAnyRole(['admin', 'manager']) &&
+            request.resource.data.invitedBy == request.auth.uid;
+      
+      // Обновлять могут создатель приглашения и админы
+    // Обновлять могут создатель приглашения и админы компании
+    allow update: if request.auth != null &&
+            resource.data.companyId == currentUserData().companyId &&
+            (resource.data.invitedBy == request.auth.uid || hasRole('admin'));
+      
+      // Удалять могут создатель приглашения и админы
+    // Удалять могут создатель приглашения и админы компании
+    allow delete: if request.auth != null &&
+            resource.data.companyId == currentUserData().companyId &&
+            (resource.data.invitedBy == request.auth.uid || hasRole('admin'));
+    }
+
+    // Правила для промптов анализа
+    match /analysisPrompts/{promptId} {
+      // GET: читать могут все члены компании
+      allow get: if resource != null && isCompanyMember(resource.data.companyId);
+
+  // LIST: ограничение аутентификацией (запросы должны фильтроваться по companyId)
+  allow list: if request.auth != null;
+
+    // Создавать и изменять могут админы и менеджеры компании
+    allow create: if request.auth != null &&
+            request.resource.data.companyId == currentUserData().companyId &&
+            hasAnyRole(['admin', 'manager']);
+    allow update: if request.auth != null &&
+            resource.data.companyId == currentUserData().companyId &&
+            hasAnyRole(['admin', 'manager']);
+      
+      // Удалять могут только админы
+      allow delete: if request.auth != null &&
+                       isCompanyMember(resource.data.companyId) &&
+                       hasRole('admin');
+    }
+
+    // Правила для ошибок анализа (логи)
+    match /analysisErrors/{errorId} {
+      // GET: Читать могут админы и менеджеры
+      allow get: if request.auth != null &&
+                     resource != null &&
+                     isCompanyMember(resource.data.companyId) &&
+                     hasAnyRole(['admin', 'manager']);
+
+  // LIST: только аутентифицированные пользователи (упрощено для эмулятора)
+  allow list: if request.auth != null;
+      
+      // Создавать могут Cloud Functions (без ограничений)
+    // Создавать могут только аутентифицированные сервисы/пользователи, чтобы
+    // избежать возможности посторонних записей. Здесь мы требуем, чтобы
+    // запрос выполнял аутентифицированный пользователь и companyId совпадал.
+    allow create: if request.auth != null &&
+            request.resource.data.companyId == currentUserData().companyId;
+      
+      // Удалять могут только админы
+      allow delete: if request.auth != null &&
+                       isCompanyMember(resource.data.companyId) &&
+                       hasRole('admin');
+    }
+
+    // Запрет доступа ко всем остальным документам
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -14,7 +14,7 @@ export interface RiskSubdomain {
   id: string;
   domain: RiskDomain;
   subdomain: string;
-  domainFullName: string; // Сделаем обязательным для консистентности
+  domainFullName?: string; // Делаем опциональным чтобы избежать undefined ошибок
   descriptionTemplate: string;
   descriptions: Partial<Record<RiskLevel, string>>;
 }
@@ -45,6 +45,13 @@ export interface ReportSummary {
   analysisDate: number;
   analyzedBy: string;
   status: string;
+  finalGroup: 1 | 2 | 3 | 4; // Итоговая группа риска
+  domains: AggregatedDomain[]; // Агрегированные домены (может быть пустым)
+  overallAnalysis?: {
+    criticalIssues: string[]; // Самые страшные нарушения
+    summary: string; // Итоговый вывод по группам риска
+    conclusion: string; // Краткий общий вывод
+  };
 }
 
 // Оценка поддомена
@@ -55,6 +62,13 @@ export interface SubdomainScore {
   reason?: string;
   hasDeception?: boolean;
   evidence?: Evidence[];
+}
+
+// Агрегированный домен для сводки
+export interface AggregatedDomain {
+  domain: RiskDomain;
+  group: 1 | 2 | 3 | 4;
+  reasons?: string[];
 }
 
 // Информация о проверяемом лице из документа
@@ -91,8 +105,15 @@ export interface DetailedReportSummary extends ReportSummary {
 export const PROMPT_TEMPLATE = `Ваша задача - проанализировать отчет и выявить риски. Используйте матрицу рисков для оценки уровня риска.`;
 
 // Дополнительные интерфейсы
-export type UserRole = "admin" | "editor" | "viewer";
+export enum UserRole {
+  ADMIN = "admin",
+  MANAGER = "manager",
+  ANALYST = "analyst",
+  VIEWER = "viewer",
+}
+
 export type CheckType = "плановая" | "внеплановая" | "при приеме на работу";
+
 export interface Person {
   id: string;
   name: string;
@@ -103,16 +124,43 @@ export interface AppUser {
   uid: string;
   email: string;
   role: UserRole;
-  companyId?: string;
+  companyId: string;
   createdAt: number;
+  updatedAt: number;
+  invitedBy?: string;
+  joinedAt: number;
 }
+
 export interface Company {
   id: string;
   name: string;
+  ownerId: string; // UID первого зарегистрированного пользователя
   driveFolderId?: string;
   pdfPassword?: string;
   createdAt: number;
   updatedAt: number;
+  settings?: CompanySettings;
+}
+
+export interface CompanySettings {
+  allowFileUploads: boolean;
+  maxFileSize: number; // в MB
+  autoDeleteReports: boolean;
+  autoDeleteDays: number;
+  whatsappNotifications: boolean;
+  emailNotifications: boolean;
+}
+
+export interface Invitation {
+  id: string;
+  companyId: string;
+  email: string;
+  role: UserRole;
+  invitedBy: string; // UID того кто пригласил
+  status: "pending" | "accepted" | "expired" | "declined";
+  createdAt: number;
+  expiresAt: number;
+  token: string; // Уникальный токен для приглашения
 }
 
 export interface ReportInput {

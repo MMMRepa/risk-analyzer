@@ -1,18 +1,7 @@
 import { Request, Response } from "express";
-import { getFirestore, FieldValue } from "firebase-admin/firestore";
-import { initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
+import { FieldValue } from "firebase-admin/firestore";
 import { z } from "zod";
-
-// Инициализируем Firebase Admin (если еще не инициализирован)
-try {
-  initializeApp();
-} catch (error) {
-  // App уже инициализирован
-}
-
-const db = getFirestore();
-const auth = getAuth();
+import { db, auth } from "./firebase-config";
 
 // Схемы валидации
 const WhatsAppGroupSchema = z.object({

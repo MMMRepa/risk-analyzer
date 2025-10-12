@@ -196,6 +196,25 @@ export interface ReportInput {
   riskMatrixId: string;
 }
 
+export interface FinalReportData {
+  personInfo: {
+    companyName: string;
+    fullName: string;
+    checkDate: string;
+  };
+  reportSummary: {
+    overallRiskLevel: 1 | 2 | 3 | 4;
+    keyresult: string;
+  };
+  themerating: {
+    level1: number;
+    level2: number;
+    level3: number;
+    level4: number;
+  };
+  riskdescription: string;
+}
+
 export interface SubdomainScore {
   domain: RiskDomain;
   subdomain: string;
@@ -207,6 +226,15 @@ export interface AggregatedDomain {
   domain: RiskDomain;
   group: 1 | 2 | 3 | 4;
   reasons?: string[]; // кратко, если group>=2
+  summary?: string; // AI-анализ общего состояния домена
+  keyIssues?: string[]; // ключевые проблемы по домену
+}
+
+// Структура упрощенного анализа
+export interface OverallAnalysis {
+  summary: string; // Общий вывод
+  criticalIssues: string[]; // Список критических нарушений
+  conclusion: string; // Краткое заключение
 }
 
 export interface ReportSummary {
@@ -214,21 +242,31 @@ export interface ReportSummary {
   companyId: string;
   finalGroup: 1 | 2 | 3 | 4; // максимум по доменам
   domains: AggregatedDomain[];
+  overallAnalysis?: string | OverallAnalysis; // общий анализ всего отчета - строка для обратной совместимости или объект для нового формата
   shortenedPdfFileId?: string; // защищённый/ограниченный PDF
 }
 
 // Новые типы для системы анализа отчетов
+export type FileStatus = "uploaded" | "analyzing" | "completed" | "error";
+
 export interface UploadedFile {
   id: string;
   companyId: string;
   fileName: string;
   fileType: string;
   fileSize: number;
-  storageUrl: string;
   storagePath: string;
   uploadedAt: string;
-  status: "uploaded" | "analyzing" | "completed" | "error";
+  status: FileStatus;
 }
+
+// Русские переводы статусов файлов
+export const FILE_STATUS_LABELS: Record<FileStatus, string> = {
+  uploaded: "загружен",
+  analyzing: "анализируется",
+  completed: "завершен",
+  error: "ошибка",
+};
 
 export interface ReportAnalysis {
   id: string;

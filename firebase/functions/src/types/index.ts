@@ -1,4 +1,6 @@
-// Типы доменов риска
+// Локальные типы для Firebase Functions
+// Скопированы из packages/types для избежания зависимостей
+
 export type RiskDomain =
   | "ТМЦ"
   | "ФИНАНСЫ"
@@ -9,141 +11,69 @@ export type RiskDomain =
 
 export type RiskLevel = 1 | 2 | 3 | 4;
 
-export interface MatrixRuleFromXlsx {
-  id: string; // doc id
-  domain: "ТМЦ" | "ФИНАНСЫ" | "ИНФ" | "ПФР"; // домен по листу
-  subdomain: string; // "Кредити та борги", "Азартні ігри", ...
-  descriptions: Partial<Record<RiskLevel, string>>; // тексты условий для 1..4
-  flags?: { [col: string]: string | number | null }; // сырые X / баллы справа
-  weightHint?: number | null; // если есть явный вес в таблице
+// Доказательство из отчета
+export interface Evidence {
+  quote: string;
+  loc: string;
+  matchedLevel: RiskLevel;
 }
 
+// Оценка поддомена
 export interface SubdomainScore {
   domain: RiskDomain;
   subdomain: string;
   group: 1 | 2 | 3 | 4;
   reason?: string;
+  hasDeception?: boolean;
+  evidence?: Evidence[];
 }
 
-export interface MatrixBookMeta {
-  id: string;
-  companyId?: string; // чью матрицу грузим
-  sourceFileId?: string; // id файла в Drive (если будет)
-  uploadedAt: number;
-  sheetNames: string[];
-}
-
-// Enum для типов проверки
-export enum CheckTypeEnum {
-  SCREENING = "screening", // при приёме на работу
-  PLANNED = "planned", // плановая проверка
-  EXIT = "exit", // при увольнении
-  INCIDENT = "incident", // служебное расследование
-  CUSTOM = "custom", // любое другое
-}
-
-// Union type (для использования в TS и валидации)
-export type CheckType =
-  | "screening"
-  | "planned"
-  | "exit"
-  | "incident"
-  | "custom";
-
-export interface MatrixItem {
-  id: string;
-  topic: string; // тема/домен (может совпадать с RiskDomain, но текстово)
-  subtopic: string; // подтема
-  description: string; // произвольная длина
-}
-export type MatrixState = MatrixItem[];
-
-// Человек
-export interface Person {
-  fullName: string;
-  position: string;
-  org: string;
-  phone?: string;
-  email?: string;
-  messengerLinks?: {
-    whatsapp?: string;
-    telegram?: string;
-    signal?: string;
-    viber?: string;
-  };
-}
-
-export interface Company {
-  id: string;
-  name: string;
-  driveFolderId?: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export type UserRole = "admin" | "company_user";
-
-export interface AppUser {
-  uid: string;
-  email: string;
-  role: UserRole;
-  companyId?: string;
-  createdAt: number;
-}
-
-export interface ReportInput {
-  id: string;
-  companyId: string;
-  person: Person;
-  meta: {
-    checkType: CheckType; // теперь это union type
-    checkDate: string; // ISO-строка
-  };
-  rawPdfFileId?: string; // Drive file id исходника
-  rawText?: string; // извлечённый текст
-  riskMatrixId: string;
-}
-
-export interface SubdomainScore {
-  domain: RiskDomain;
-  subdomain: string;
-  group: 1 | 2 | 3 | 4;
-  reason?: string; // <=30 слов
-}
-
+// Агрегированный домен для сводки
 export interface AggregatedDomain {
   domain: RiskDomain;
   group: 1 | 2 | 3 | 4;
-  reasons?: string[]; // кратко, если group>=2
+  reasons?: string[];
 }
 
+// Сводка по отчету
 export interface ReportSummary {
-  id: string; // reportId
-  companyId: string;
-  finalGroup: 1 | 2 | 3 | 4; // максимум по доменам
-  domains: AggregatedDomain[];
-  shortenedPdfFileId?: string; // защищённый/ограниченный PDF
-}
-
-// Новые типы для системы анализа отчетов
-export interface UploadedFile {
   id: string;
   companyId: string;
-  fileName: string;
-  fileType: string;
-  fileSize: number;
-  storageUrl: string;
-  storagePath: string;
-  uploadedAt: string;
-  status: "uploaded" | "analyzing" | "completed" | "error";
-}
-
-export interface ReportAnalysis {
-  id: string;
-  companyId: string;
-  fileName: string;
-  finalRiskLevel: 1 | 2 | 3 | 4;
-  summary: string;
   analysisDate: number;
-  subdomainAnalyses?: SubdomainScore[];
+  analyzedBy: string;
+  status: string;
+  finalGroup: 1 | 2 | 3 | 4;
+  domains: AggregatedDomain[];
+  overallAnalysis?: {
+    criticalIssues: string[];
+    summary: string;
+    conclusion: string;
+  };
+}
+
+// Информация о проверяемом лице из документа
+export interface PersonInfo {
+  fullName: string;
+  birthDate: string;
+  documentType: string;
+  documentNumber: string;
+  issueDate: string;
+  expiryDate: string;
+  nationality: string;
+}
+
+// Расширенный тип для результатов анализа
+export interface DetailedReportSummary extends ReportSummary {
+  fileName: string;
+  filePath: string;
+  originalId?: string;
+  personInfo?: PersonInfo;
+  analysisResults: Record<string, SubdomainScore & { ruleId: string }>;
+  worstResults: SubdomainScore[];
+  riskLevels: {
+    level4: SubdomainScore[];
+    level3: SubdomainScore[];
+    level2: SubdomainScore[];
+  };
+  subdomainAnalyses: SubdomainScore[];
 }

@@ -4,7 +4,7 @@
     "lint": "echo 'ESLint disabled'",
     "build": "tsc -p tsconfig.build.json",
     "build:watch": "tsc --watch",
-    "serve": "pnpm run build && firebase emulators:start --only functions",
+    "serve": "pnpm run build && firebase emulators:start",
     "shell": "pnpm run build && firebase functions:shell",
     "start": "functions-framework --target=api",
     "deploy": "firebase deploy --only functions",
@@ -33,7 +33,7 @@
     "openai": "^4.104.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^4.0.0",
-    "zod": "^4.1.5"
+    "zod": "3.23.8"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",

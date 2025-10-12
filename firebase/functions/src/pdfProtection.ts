@@ -3,136 +3,265 @@ import * as logger from "firebase-functions/logger";
 import { uploadToDrive } from "./drive";
 import type { Company } from "@risk-analyzer/types";
 import type { Request, Response } from "express";
+import { google } from "googleapis";
+import { PDF_PROTECTOR_URL } from "./secrets";
 
-const PDF_PROTECTOR_URL = "https://pdf-protector-639573384323.us-east1.run.app";
+// ⬇️ локальный клиент Drive по Application Default Credentials
+const drive = google.drive({
+  version: "v3",
+  auth: new google.auth.GoogleAuth({
+    scopes: ["https://www.googleapis.com/auth/drive"],
+  }),
+});
 
-export const createProtectedPdfHandler = async (
-  req: Request,
-  res: Response
-) => {
+// ⬇️ helpers
+function isPdf(ct?: string, path?: string) {
+  const c = (ct || "").toLowerCase();
+  return c === "application/pdf" || /\.pdf$/i.test(path || "");
+}
+function isOffice(ct?: string, path?: string) {
+  const c = (ct || "").toLowerCase();
+  return (
+    c === "application/msword" ||
+    c ===
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    /\.(doc|docx)$/i.test(path || "")
+  );
+}
+
+export async function protectPdf(req: Request, res: Response) {
   try {
-    const { sourceFileId, fileName, companyId, password } = req.body;
+    const { companyId, fileName, password } = req.body;
 
-    if (!sourceFileId || !fileName || !companyId || !password) {
-      return res.status(400).json({
-        error:
-          "The function must be called with 'sourceFileId', 'fileName', 'companyId', and 'password' arguments.",
+    if (!companyId || !fileName || !password) {
+      return res.status(400).json({ error: "Missing required fields" });
+    }
+
+    logger.info(
+      `Protection request for file: ${fileName}, company: ${companyId}`
+    );
+
+    // 1. Сначала проверяем БД на наличие уже зашифрованного файла
+    const protectedFileName = fileName.replace(
+      /\.(pdf|docx?|doc)$/i,
+      "_protected.pdf"
+    );
+    const protectedDocRef = db
+      .collection("protectedFiles")
+      .doc(`${companyId}_${protectedFileName}`);
+    const protectedDoc = await protectedDocRef.get();
+
+    if (protectedDoc.exists) {
+      const protectedData = protectedDoc.data();
+      logger.info(
+        `Found existing protected file in DB: ${protectedData?.filePath}`
+      );
+
+      // Генерируем download URL
+      const baseUrl = `${req.protocol}://${req.get("host")}`;
+      const downloadUrl = `${baseUrl}/download-protected-pdf?companyId=${companyId}&fileName=${encodeURIComponent(
+        protectedFileName
+      )}`;
+
+      return res.status(200).json({
+        success: true,
+        downloadUrl,
+        fileName: protectedFileName,
+        message: "Protected file already exists",
       });
     }
 
-    // Используем sourceFileId напрямую, если это полный путь,
-    // или конструируем путь если это просто ID
-    const path = sourceFileId.includes("/")
-      ? sourceFileId
-      : `reports/${companyId}/${sourceFileId}`;
+    // 2. Определяем путь к PDF файлу
+    let pdfFilePath = "";
+    let pdfFile = null;
 
-    logger.info("📄 Скачиваем исходный PDF из GCS", { path, sourceFileId });
+    // Если исходный файл уже PDF
+    if (isPdf("", fileName)) {
+      pdfFilePath = `reports/${companyId}/${fileName}`;
+      pdfFile = bucket.file(pdfFilePath);
 
-    const gcsFile = bucket.file(path);
-    const [exists] = await gcsFile.exists();
-    if (!exists) {
-      logger.error("Файл не найден в Storage", { path });
-      return res
-        .status(404)
-        .json({ error: "Source file not found in Storage." });
+      const [exists] = await pdfFile.exists();
+      if (!exists) {
+        return res.status(404).json({ error: "PDF file not found" });
+      }
+    } else {
+      // Если исходный файл DOC/DOCX, ищем converted-версию
+      const convertedFileName = `converted-${fileName.replace(
+        /\.(docx?|doc)$/i,
+        ".pdf"
+      )}`;
+      pdfFilePath = `reports/${companyId}/${convertedFileName}`;
+      pdfFile = bucket.file(pdfFilePath);
+
+      const [exists] = await pdfFile.exists();
+      if (!exists) {
+        return res.status(404).json({
+          error: `Converted PDF file not found: ${convertedFileName}. Please upload and convert the document first.`,
+        });
+      }
+
+      logger.info(`Found converted PDF file: ${pdfFilePath}`);
     }
 
-    const [pdfBuffer] = await gcsFile.download();
+    // 3. Получаем PDF файл для шифрования
+    const [fileBuffer] = await pdfFile.download();
+    const [metadata] = await pdfFile.getMetadata();
 
-    logger.info("🔐 Отправляем в Cloud Run для шифрования", {
-      url: PDF_PROTECTOR_URL + "/protect",
-      size: pdfBuffer.length,
-    });
+    logger.info(
+      `Protecting PDF file: ${pdfFilePath}, size: ${fileBuffer.length}`
+    );
 
-    const crResp = await fetch(PDF_PROTECTOR_URL + "/protect", {
+    // 4. Отправляем на защиту
+    const protectionUrl = PDF_PROTECTOR_URL.value();
+    logger.info(`Using PDF protection URL: ${protectionUrl}`);
+
+    // Формируем правильный URL с endpoint /protect
+    const protectEndpoint = protectionUrl.endsWith("/")
+      ? `${protectionUrl}protect`
+      : `${protectionUrl}/protect`;
+
+    logger.info(`Calling protection endpoint: ${protectEndpoint}`);
+
+    const requestBody = {
+      password: password,
+      fileBase64: fileBuffer.toString("base64"),
+    };
+
+    logger.info(
+      `Request body size: ${JSON.stringify(requestBody).length} bytes`
+    );
+
+    const protectionResponse = await fetch(protectEndpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        password,
-        fileBase64: pdfBuffer.toString("base64"),
-      }),
-      // @ts-ignore: у Node 22 есть AbortSignal.timeout
-      signal: AbortSignal.timeout(120_000),
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(requestBody),
     });
 
-    if (!crResp.ok) {
-      const errText = await crResp.text().catch(() => "");
-      logger.error("❌ Cloud Run вернул ошибку", {
-        status: crResp.status,
-        statusText: crResp.statusText,
-        body: errText?.slice(0, 500),
-      });
-      return res
-        .status(502)
-        .json({ error: "Failed to protect PDF via Cloud Run service." });
-    }
+    logger.info(`Protection response status: ${protectionResponse.status}`);
 
-    const protectedArrayBuf = await crResp.arrayBuffer();
-    const protectedBuf = Buffer.from(protectedArrayBuf);
-
-    const companyDoc = await db.collection("companies").doc(companyId).get();
-    if (!companyDoc.exists) {
-      logger.error("❌ Компания не найдена", { companyId });
-      return res
-        .status(404)
-        .json({ error: `Company with ID ${companyId} not found.` });
-    }
-
-    const companyData = companyDoc.data() as Company;
-    logger.info("ℹ️ Данные компании получены", {
-      companyId,
-      hasDriveFolderId: !!companyData.driveFolderId,
-      driveFolderId: companyData.driveFolderId,
-    });
-
-    if (!companyData.driveFolderId) {
-      logger.warn(
-        "ℹ️ driveFolderId не найден для компании, некуда загружать.",
-        { companyId }
+    if (!protectionResponse.ok) {
+      const errorText = await protectionResponse.text();
+      logger.error(
+        `PDF protection failed with status ${protectionResponse.status}:`,
+        errorText
       );
-      return res.status(412).json({
-        error: "Company is not configured with a Google Drive folder ID.",
-      });
+
+      throw new Error(
+        `PDF protection service unavailable. Status: ${protectionResponse.status}, Error: ${errorText}`
+      );
     }
 
-    logger.info("☁️ Обнаружен driveFolderId, загружаем на Google Drive", {
-      companyId,
-      driveFolderId: companyData.driveFolderId,
+    // Получаем защищенный PDF как Buffer (сервис возвращает PDF напрямую)
+    const protectedBuffer = Buffer.from(await protectionResponse.arrayBuffer());
+
+    // 5. Сохраняем зашифрованный файл
+    const protectedPath = `reports/${companyId}/protected/${protectedFileName}`;
+    const protectedFile = bucket.file(protectedPath);
+
+    await protectedFile.save(protectedBuffer, {
+      metadata: {
+        contentType: "application/pdf",
+      },
     });
 
-    const safeName = decodeURIComponent(String(fileName));
-    const driveFileName = `protected_${safeName}`;
+    logger.info(`Protected file saved: ${protectedPath}`);
 
-    try {
-      const fileId = await uploadToDrive(
-        driveFileName,
-        protectedBuf,
-        companyData.driveFolderId,
-        "application/pdf"
-      );
-      logger.info("✅ Защищённый PDF загружен на Google Drive", { fileId });
-      return res.status(200).json({ success: true, fileId });
-    } catch (driveError) {
-      logger.error("❌ Ошибка при загрузке на Google Drive", {
-        error:
-          driveError instanceof Error ? driveError.message : String(driveError),
-      });
-      return res
-        .status(500)
-        .json({ error: "Failed to upload file to Google Drive." });
-    }
-  } catch (e) {
-    const err =
-      e instanceof Error
-        ? {
-            message: e.message,
-            stack: e.stack?.split("\n").slice(0, 5).join("\n"),
-          }
-        : String(e);
-    logger.error("❌ Ошибка createProtectedPdfHandler", { error: err });
+    // 6. Сохраняем информацию в БД
+    await protectedDocRef.set({
+      originalFileName: fileName,
+      protectedFileName: protectedFileName,
+      filePath: protectedPath,
+      companyId: companyId,
+      createdAt: new Date().toISOString(),
+      isEncrypted: true,
+    });
 
-    if (!res.headersSent) {
-      res.status(500).json({ error: "Внутренняя ошибка сервера" });
+    // 7. Загружаем в Drive (опционально)
+    const company = await db.collection("companies").doc(companyId).get();
+    const companyData = company.data() as Company;
+
+    if (companyData?.driveFolderId) {
+      try {
+        await uploadToDrive(
+          protectedFileName,
+          protectedBuffer,
+          companyData.driveFolderId,
+          "application/pdf"
+        );
+        logger.info(`Protected file uploaded to Drive: ${protectedFileName}`);
+      } catch (driveError) {
+        logger.warn("Failed to upload to Drive:", driveError);
+      }
     }
+
+    // 8. Генерируем download URL
+    const baseUrl = `${req.protocol}://${req.get("host")}`;
+    const downloadUrl = `${baseUrl}/download-protected-pdf?companyId=${companyId}&fileName=${encodeURIComponent(
+      protectedFileName
+    )}`;
+
+    return res.status(200).json({
+      success: true,
+      downloadUrl,
+      fileName: protectedFileName,
+      message: "Protected file created successfully",
+    });
+  } catch (error) {
+    logger.error("PDF protection error:", error);
+    return res.status(500).json({
+      error: "Internal server error",
+      details: error instanceof Error ? error.message : "Unknown error",
+    });
   }
-};
+}
+
+export async function downloadProtectedPdf(req: Request, res: Response) {
+  try {
+    const { companyId, fileName } = req.query;
+
+    logger.info(
+      `Download request: companyId=${companyId}, fileName=${fileName}`
+    );
+
+    if (!companyId || !fileName) {
+      return res.status(400).json({ error: "Missing required parameters" });
+    }
+
+    const filePath = `reports/${companyId}/protected/${fileName}`;
+    const file = bucket.file(filePath);
+
+    const [exists] = await file.exists();
+    if (!exists) {
+      return res.status(404).json({ error: "Protected file not found" });
+    }
+
+    // Получаем файл
+    const [fileBuffer] = await file.download();
+
+    // Создаем безопасное имя файла только с ASCII символами
+    const safeFileName = (fileName as string)
+      .replace(/[^\w\-_.]/g, "_")
+      .replace(/_{2,}/g, "_"); // убираем повторяющиеся подчеркивания
+
+    logger.info(`Downloading file: ${fileName} as ${safeFileName}`);
+
+    // Устанавливаем правильные заголовки для скачивания
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${safeFileName}"`
+    );
+    res.setHeader("Content-Length", fileBuffer.length);
+    res.setHeader("Cache-Control", "no-cache");
+
+    return res.send(fileBuffer);
+  } catch (error) {
+    logger.error("Download protected PDF error:", error);
+    return res.status(500).json({
+      error: "Internal server error",
+      details: error instanceof Error ? error.message : "Unknown error",
+    });
+  }
+}
